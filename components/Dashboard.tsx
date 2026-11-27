@@ -323,6 +323,7 @@ export default function Dashboard() {
       <footer className="foot">
         데이터: Yahoo Finance · {REFRESH_MS / 1000}초마다 자동 갱신 · 시세는 거래소 사정에 따라 지연될 수 있으며 투자 판단의
         근거로 사용할 수 없습니다.
+        <div style={{ marginTop: "0.75rem" }}><a href="https://mylesemi.github.io/pmj.log/" aria-label="plog 홈으로" style={{ display: "inline-flex", alignItems: "center", gap: ".35rem", padding: ".25rem .55rem .25rem .3rem", minHeight: "32px", border: "1px solid #d5e5c3", borderRadius: "999px", background: "#fffdf5", color: "#173a12", font: "700 13px/1 system-ui, sans-serif", textDecoration: "none", whiteSpace: "nowrap", flexShrink: 0 }}><img src="https://mylesemi.github.io/pmj.log/assets/plog-mark.png" width={22} height={22} alt="" /> plog</a></div>
       </footer>
     </>
   );
