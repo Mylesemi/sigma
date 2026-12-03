@@ -48,13 +48,16 @@ export default function Dashboard() {
   const [filter, setFilter] = useState<Filter>(DEFAULT_STATE.filter);
   const [range, setRange] = useState<RangeKey>(DEFAULT_STATE.range);
   const [view, setView] = useState<View>(DEFAULT_STATE.view);
+  const [afterHours, setAfterHours] = useState(false);
   const [picks, setPicks] = useState<Pick[]>(toPicks(DEFAULT_STATE.picks));
   const [customStocks, setCustomStocks] = useState<CustomStock[]>([]); // 웹에서 추가한 종목 (브라우저에 저장)
   // 하위 구간 목록은 어느 기간의 것인지와 함께 보관 (다른 기간 목록이 잠깐이라도 보이지 않게)
   const [segInfo, setSegInfo] = useState<{ range: RangeKey; list: Segment[] }>({ range: DEFAULT_STATE.range, list: [] });
   const segments = segInfo.range === range ? segInfo.list : [];
   const [seg, setSeg] = useState<Segment | null>(null); // 확대해서 보는 하위 구간 (null = 기간 전체)
-  const wantKey = viewKey(range, seg?.from);
+  const indexDay = range === "1d" && view === "compare" && (filter === "index" || filter === "all");
+  const showFutures = indexDay && afterHours;
+  const wantKey = `${viewKey(range, seg?.from)}:${indexDay}:${showFutures}`;
   const wantRef = useRef(wantKey);
   wantRef.current = wantKey;
   const segInfoRef = useRef(segInfo);
@@ -70,6 +73,7 @@ export default function Dashboard() {
       setFilter(s.filter);
       setRange(s.range);
       setView(s.view);
+      setAfterHours(s.afterHours ?? false);
       setPicks(toPicks(s.picks));
       setSeg(segmentFrom(s.range, s.seg));
       if (initial) {
@@ -87,14 +91,14 @@ export default function Dashboard() {
   // 상태 → URL (사용자가 바꿀 때마다 기록해 뒤로 가기로 되돌릴 수 있게)
   useEffect(() => {
     if (!ready) return;
-    const search = toSearch({ filter, range, view, seg: seg?.from ?? null, picks: picks.map((p) => p.symbol) });
+    const search = toSearch({ filter, range, view, afterHours, seg: seg?.from ?? null, picks: picks.map((p) => p.symbol) });
     const replace = fromUrl.current;
     fromUrl.current = false;
     if (search === window.location.search) return;
     const url = `${window.location.pathname}${search}`;
     if (replace) window.history.replaceState(null, "", url);
     else window.history.pushState(null, "", url);
-  }, [ready, filter, range, view, seg, picks]);
+  }, [ready, filter, range, view, afterHours, seg, picks]);
 
   const changeRange = (key: RangeKey) => {
     if (key === range) return;
@@ -130,13 +134,20 @@ export default function Dashboard() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const qs = (seg ? `range=${range}&from=${seg.from}&to=${seg.to}` : `range=${range}`) + (extra ? `&extra=${encodeURIComponent(extra)}` : "");
+      const qs = new URLSearchParams({ range });
+      if (seg) {
+        qs.set("from", String(seg.from));
+        qs.set("to", String(seg.to));
+      }
+      if (extra) qs.set("extra", extra);
+      if (indexDay) qs.set("indexDay", "1");
+      if (showFutures) qs.set("afterHours", "1");
       // CDN은 캐시하되 브라우저는 매번 새로 요청 (stale-while-revalidate로 오래된 시세가 보이지 않도록)
       const res = await fetch(`/api/quotes?${qs}`, { cache: "no-store" });
       if (!res.ok) throw new Error(String(res.status));
       const json: QuotesResponse = await res.json();
       // 기간/구간을 빠르게 바꾸면 응답 순서가 뒤바뀔 수 있음 → 현재 선택이 아닌 응답은 버림
-      if (viewKey(json.range, json.window?.from) !== wantRef.current) return;
+      if (wantKey !== wantRef.current || viewKey(json.range, json.window?.from) !== viewKey(range, seg?.from)) return;
       setData(json);
       const unit = getRange(json.range).segment;
       const toSegments = (r: QuotesResponse) => buildSegments(unit!, r.quotes.flatMap((q) => (q.error ? [] : (q.times ?? []))));
@@ -150,11 +161,11 @@ export default function Dashboard() {
       }
       setError(false);
     } catch {
-      setError(true);
+      if (wantKey === wantRef.current) setError(true);
     } finally {
-      setLoading(false);
+      if (wantKey === wantRef.current) setLoading(false);
     }
-  }, [range, seg, extra]);
+  }, [range, seg, extra, indexDay, showFutures, wantKey]);
 
   useEffect(() => {
     if (!ready) return;
@@ -173,7 +184,9 @@ export default function Dashboard() {
   }, [ready, load, seg]);
 
   // 기간 전환 중에는 이전 데이터를 흐리게 유지 (화면이 깜빡이지 않도록)
-  const stale = data != null && viewKey(data.range, data.window?.from) !== wantKey;
+  const stale = data != null && viewKey(data.range, data.window?.from) !== viewKey(range, seg?.from);
+  const indexSession = indexDay ? data?.indexSession : undefined;
+  const reference = showFutures ? indexSession?.reference : null;
   const shownRange = getRange(data?.range ?? range);
   const shownSeg = data?.window ? (segments.find((s) => s.from === data.window!.from) ?? seg) : undefined;
   const baseLabel = data?.window
@@ -285,7 +298,7 @@ export default function Dashboard() {
           <section key={c.key}>
             <h2>
               {c.title}
-              {data && <small>{baseLabel}</small>}
+              {data && <small>{c.key === "index" && indexSession ? "최근 24시간 · 한국시간" : baseLabel}</small>}
             </h2>
             {c.key === "custom" && (
               <PickList
@@ -296,6 +309,21 @@ export default function Dashboard() {
                 onRemove={removePick}
               />
             )}
+            {c.key === "index" && indexDay && (
+              <div className="index-session-controls">
+                <button type="button" aria-pressed={afterHours} onClick={() => setAfterHours((enabled) => !enabled)}>
+                  장외 참고
+                </button>
+                {indexSession && <span>각 상품의 기간 내 첫 시세 대비</span>}
+                {showFutures && reference?.status !== "ready" && (
+                  <span role="status">
+                    {reference?.status === "unconfigured" ? "선물 시세 미연결"
+                      : reference?.status === "unavailable" || error ? "선물 시세를 불러올 수 없습니다"
+                        : loading || !data ? "선물 시세 불러오는 중…" : "선물 시세 응답 없음"}
+                  </span>
+                )}
+              </div>
+            )}
             {c.key === "stock" && <StockSearch stocks={customStocks} onAdd={addCustom} onRemove={removeCustom} />}
             {c.key === "custom" && picks.length === 0 ? (
               <div className="compare compare-empty">비교할 자산을 추가하세요.</div>
@@ -304,7 +332,13 @@ export default function Dashboard() {
                 <ErrorBoundary
                   resetKey={data.updatedAt}
                   fallback={<div className="compare compare-empty">차트를 표시할 수 없습니다. 카드 보기를 이용해 주세요.</div>}>
-                  <CompareChart quotes={c.quotes} slots={c.slots} resetKey={viewKey(data.range, data.window?.from)} />
+                  <CompareChart
+                    quotes={(c.key === "index" && indexSession?.cashQuotes) || c.quotes}
+                    slots={c.slots}
+                    resetKey={wantKey}
+                    window={c.key === "index" ? indexSession?.window : undefined}
+                    futures={c.key === "index" && reference?.status === "ready" ? reference.series : undefined}
+                  />
                 </ErrorBoundary>
               ) : (
                 <div className="compare skeleton" />

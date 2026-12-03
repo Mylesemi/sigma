@@ -1,14 +1,17 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Quote } from "@/lib/quotes";
+import type { Quote, QuoteWindow } from "@/lib/quotes";
+import type { IndexFutureSeries } from "@/lib/indexSessions";
 import type { RangeKey } from "@/lib/ranges";
 
 const H = 280;
+const INDEX_BAR_SECONDS = 300;
 const PAD = { top: 12, right: 52, bottom: 26, left: 8 };
 
 interface Series {
-  q: Quote;
+  q: Pick<Quote, "symbol" | "name">;
+  future?: boolean;
   slot: number; // 색상 슬롯: 카테고리 내 심볼 순서로 고정 (숨김·오류와 무관)
   pts: { t: number; v: number; ext: boolean }[]; // v = 기간 시작 대비 등락률(%), ext = 장외(프리·애프터마켓)
 }
@@ -22,6 +25,20 @@ function fmtPct(v: number) {
 function fmtTick(v: number) {
   v = Math.abs(v) < 1e-9 ? 0 : v; // -0·부동소수 오차 → 0 ("-0%" 방지)
   return `${v > 0 ? "+" : ""}${v.toLocaleString("ko-KR", { maximumFractionDigits: Math.abs(v) >= 10 ? 0 : 2 })}%`;
+}
+
+const kstHour = (sec: number) => new Date((sec + 9 * 3600) * 1000).getUTCHours();
+const kstTipFormat = new Intl.DateTimeFormat("ko-KR", {
+  timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+
+function kstTicks(from: number, to: number, maxTicks: number) {
+  const step = [1, 2, 3, 4, 6, 8, 12, 24].find((n) => 24 / n <= maxTicks) ?? 24;
+  const ticks: number[] = [];
+  for (let t = Math.ceil(from / 3600) * 3600; t <= to; t += 3600) {
+    if (kstHour(t) % step === 0) ticks.push(t);
+  }
+  return ticks;
 }
 
 function fmtAxisTime(sec: number, range: RangeKey) {
@@ -117,7 +134,9 @@ function gapCompressor(times: number[]) {
 // 선 경로를 정규장(실선)·장외(점선) 두 갈래로 나눔. 양 끝 중 하나라도 장외인 구간은 장외로 그림
 // 자산 자신의 장이 닫힌 구간(자기 봉 간격 중앙값의 6배이자 3시간 초과)에서는 선을 끊음
 // → 다른 시장이 거래하는 시간에 이 자산이 움직인 것처럼 직선으로 잇지 않도록
-function linePaths(pts: Series["pts"], x: (t: number) => number, y: (v: number) => number) {
+function linePaths(
+  pts: Series["pts"], x: (t: number) => number, y: (v: number) => number, maxGap?: number,
+) {
   const diffs = pts.slice(1).map((p, i) => p.t - pts[i].t).sort((a, b) => a - b);
   const step = diffs[diffs.length >> 1] ?? 0;
   const out = { regular: "", ext: "" };
@@ -125,7 +144,7 @@ function linePaths(pts: Series["pts"], x: (t: number) => number, y: (v: number) 
   let last: "regular" | "ext" | null = null; // 직전 구간이 어느 경로에 이어 그려졌는지
   for (let i = 1; i < pts.length; i++) {
     const gap = pts[i].t - pts[i - 1].t;
-    if (gap > step * 6 && gap > 3 * 3600) {
+    if (gap > (maxGap ?? Math.max(step * 6, 3 * 3600))) {
       last = null;
       continue;
     }
@@ -160,9 +179,11 @@ interface Props {
   quotes: Quote[];
   slots?: number[]; // 색상 슬롯 (생략하면 목록 순서 — 카테고리 내 심볼 순서)
   resetKey: string;
+  window?: QuoteWindow;
+  futures?: IndexFutureSeries[];
 }
 
-export default function CompareChart({ quotes, slots, resetKey }: Props) {
+export default function CompareChart({ quotes, slots, resetKey, window, futures }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
@@ -179,29 +200,41 @@ export default function CompareChart({ quotes, slots, resetKey }: Props) {
   // 기간/구간이 바뀌면 이전 호버 시각은 의미가 없음
   useEffect(() => setHoverT(null), [resetKey]);
 
-  const series: Series[] = useMemo(
-    () =>
-      quotes.map((q, i) => {
-        const slot = slots?.[i] ?? i;
-        const spark = q.spark ?? [];
-        const times = q.times ?? [];
-        const base = q.prevClose ?? spark[0];
-        // 시각이 없거나 길이가 어긋난 데이터(예: 이전 버전 API 응답)는 그리지 않음
-        const ok = !q.error && !!base && times.length === spark.length;
-        const pts = ok
-          ? spark
-              .map((v, i) => ({ t: times[i], v: (v / base - 1) * 100, ext: q.ext?.[i] === 1 }))
-              .filter((p) => Number.isFinite(p.t) && Number.isFinite(p.v))
-          : [];
-        return { q, slot, pts };
-      }),
-    [quotes, slots],
-  );
+  const series: Series[] = useMemo(() => {
+    const cash = quotes.map((q, i) => {
+      const slot = slots?.[i] ?? i;
+      const spark = q.spark ?? [];
+      const times = q.times ?? [];
+      const base = window ? spark[times.findIndex((t) => t >= window.from)] : q.prevClose ?? spark[0];
+      const ok = !q.error && !!base && times.length === spark.length;
+      const pts = ok
+        ? spark
+            .map((v, i) => ({ t: times[i], v: (v / base - 1) * 100, ext: q.ext?.[i] === 1 }))
+            .filter((p) => Number.isFinite(p.t) && Number.isFinite(p.v) && (!window || (p.t >= window.from && p.t <= window.to)))
+        : [];
+      return { q, slot, pts };
+    });
+    if (!window || !futures) return cash;
+
+    const reference = futures.flatMap((future) => {
+      const index = cash.find((s) => s.q.symbol === future.index);
+      const base = future.bars[0]?.close;
+      if (!index || !base) return [];
+      const bucket = (t: number) => Math.floor(t / INDEX_BAR_SECONDS);
+      const cashBuckets = new Set(index.pts.map((p) => bucket(p.t)));
+      // 현물 봉이 없는 시각에만 선물 등락률을 표시하고, 기준값은 선물 자체 첫 봉을 사용
+      const pts = future.bars
+        .filter((bar) => !cashBuckets.has(bucket(bar.time)))
+        .map((bar) => ({ t: bar.time, v: (bar.close / base - 1) * 100, ext: true }));
+      return [{ q: future, slot: index.slot, pts, future: true }];
+    });
+    return [...cash, ...reference];
+  }, [quotes, slots, window, futures]);
 
   const visible = series.filter((s) => s.pts.length > 1 && !hidden.has(s.q.symbol));
   const all = visible.flatMap((s) => s.pts);
-  const t0 = Math.min(...all.map((p) => p.t));
-  const t1 = Math.max(...all.map((p) => p.t));
+  const t0 = window?.from ?? Math.min(...all.map((p) => p.t));
+  const t1 = window?.to ?? Math.max(...all.map((p) => p.t));
   const range = scaleFor(t1 - t0);
   const vMin = Math.min(0, ...all.map((p) => p.v));
   const vMax = Math.max(0, ...all.map((p) => p.v));
@@ -227,18 +260,25 @@ export default function CompareChart({ quotes, slots, resetKey }: Props) {
 
   const plotW = Math.max(0, width - PAD.left - PAD.right);
   const plotH = H - PAD.top - PAD.bottom;
-  const gap = gapCompressor(all.map((p) => p.t));
+  const gap = gapCompressor(window ? [] : all.map((p) => p.t));
   const c0 = gap.map(t0);
   const c1 = gap.map(t1);
   const x = (t: number) => PAD.left + (c1 > c0 ? ((gap.map(t) - c0) / (c1 - c0)) * plotW : plotW / 2);
   const y = (v: number) => PAD.top + (1 - (f(v) - y0) / (y1 - y0 || 1)) * plotH;
 
-  const xTicks = (t1 > t0 ? calendarTicks(t0, t1, range, Math.max(2, Math.floor(plotW / 70))) : [])
+  const maxTicks = Math.max(2, Math.floor(plotW / 70));
+  const ticks = window ? kstTicks(t0, t1, maxTicks) : t1 > t0 ? calendarTicks(t0, t1, range, maxTicks) : [];
+  const xTicks = ticks
     .map(gap.snap)
     .filter((t, i, arr) => i === 0 || x(t) - x(arr[i - 1]) > 36); // 겹치는 라벨 제거
 
   const onMove = (e: React.PointerEvent<SVGRectElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
+    if (window) {
+      const fraction = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      setHoverT(window.from + fraction * (window.to - window.from));
+      return;
+    }
     const px = PAD.left + ((e.clientX - rect.left) / rect.width) * plotW;
     // 화면상 가장 가까운 실제 데이터 시각으로 스냅 (x축이 접혀 있어 시간이 아닌 픽셀로 비교)
     let best = t0;
@@ -262,10 +302,10 @@ export default function CompareChart({ quotes, slots, resetKey }: Props) {
       : visible
           .flatMap((s) => {
             const p = pointAt(s.pts, hoverT);
-            return p ? [{ s, v: p.v, ext: p.ext }] : [];
+            return p && (!window || hoverT - p.t < INDEX_BAR_SECONDS) ? [{ s, v: p.v, ext: p.ext }] : [];
           })
           .sort((a, b) => b.v - a.v);
-  const anyExt = visible.some((s) => s.pts.some((p) => p.ext));
+  const anyExt = visible.some((s) => !s.future && s.pts.some((p) => p.ext));
   const tipLeft = hoverT == null ? 0 : x(hoverT);
 
   return (
@@ -286,7 +326,9 @@ export default function CompareChart({ quotes, slots, resetKey }: Props) {
                 aria-pressed={!off}
                 onClick={() => toggle(s.q.symbol)}
               >
-                <span className="key" style={{ background: `var(--s${s.slot + 1})` }} />
+                {s.future
+                  ? <span className="key future-key" style={{ color: `var(--s${s.slot + 1})` }} />
+                  : <span className="key" style={{ background: `var(--s${s.slot + 1})` }} />}
                 {s.q.name}
                 <b>{empty ? "데이터 없음" : fmtPct(last)}</b>
               </button>
@@ -315,7 +357,7 @@ export default function CompareChart({ quotes, slots, resetKey }: Props) {
           </div>
         )}
         {width > 0 && visible.length > 0 && (
-          <svg width={width} height={H} role="img" aria-label="기간 시작 대비 등락률 비교 차트">
+          <svg width={width} height={H} role="img" aria-label={window ? "한국시간 최근 24시간 등락률 비교 차트" : "기간 시작 대비 등락률 비교 차트"}>
             {yTicks.map((v) => (
               <g key={v}>
                 <line x1={PAD.left} x2={PAD.left + plotW} y1={y(v)} y2={y(v)} className={v === 0 ? "axis-zero" : "gridline"} />
@@ -332,7 +374,7 @@ export default function CompareChart({ quotes, slots, resetKey }: Props) {
                 className="tick-label"
                 textAnchor={x(t) - PAD.left < 20 ? "start" : PAD.left + plotW - x(t) < 20 ? "end" : "middle"}
               >
-                {fmtAxisTime(t, range)}
+                {window ? `${kstHour(t)}시` : fmtAxisTime(t, range)}
               </text>
             ))}
 
@@ -344,11 +386,11 @@ export default function CompareChart({ quotes, slots, resetKey }: Props) {
             ))}
 
             {visible.map((s) => {
-              const d = linePaths(s.pts, x, y);
+              const d = linePaths(s.pts, x, y, window && INDEX_BAR_SECONDS * 1.5);
               return (
-                <g key={s.q.symbol} stroke={`var(--s${s.slot + 1})`} fill="none" strokeWidth="2" strokeLinejoin="round">
+                <g key={s.q.symbol} data-symbol={s.q.symbol} stroke={`var(--s${s.slot + 1})`} fill="none" strokeWidth="2" strokeLinejoin="round">
                   {d.regular && <path d={d.regular} />}
-                  {d.ext && <path d={d.ext} className="ext-line" />}
+                  {d.ext && <path d={d.ext} className={s.future ? "ext-line future-line" : "ext-line"} />}
                 </g>
               );
             })}
@@ -379,13 +421,13 @@ export default function CompareChart({ quotes, slots, resetKey }: Props) {
 
         {hoverT != null && tipRows.length > 0 && (
           <div className={`compare-tip ${tipLeft > width / 2 ? "left" : ""}`} style={{ left: tipLeft }}>
-            <div className="tip-time">{fmtTipTime(hoverT, range)}</div>
+            <div className="tip-time">{window ? kstTipFormat.format(hoverT * 1000) + " KST" : fmtTipTime(hoverT, range)}</div>
             {tipRows.map(({ s, v, ext }) => (
               <div key={s.q.symbol} className="tip-row">
                 <span className="key" style={{ background: `var(--s${s.slot + 1})` }} />
                 <b>{fmtPct(v)}</b>
                 <span>{s.q.name}</span>
-                {ext && <em className="ext-tag">장외</em>}
+                {ext && !s.future && <em className="ext-tag">장외</em>}
               </div>
             ))}
           </div>

@@ -160,3 +160,69 @@ test("직접 비교: 최대 8개, 모두 빼면 안내", async ({ page }) => {
   await expect(page.getByText("비교할 자산을 추가하세요.")).toBeVisible();
   await expect(page).toHaveURL(/picks=$/);
 });
+
+test.describe("주가지수 최근 24시간 비교", () => {
+  test.use({ timezoneId: "America/Los_Angeles" });
+
+  test("KST 축에서 장외를 전환하고 선물 정지 구간을 비워 둠", async ({ page }) => {
+    const from = Date.UTC(2026, 11, 2) / 1000;
+    const window = { from, to: from + 86400 };
+    const start = from + 5 * 3600;
+    const requests = await mockQuotes(page, {
+      transform: (data) => {
+        const index = data.quotes.find((q) => q.symbol === "^GSPC")!;
+        const cashQuotes = [{ ...index, error: undefined, times: [start + 600, start + 900], spark: [100, 101] }];
+        const bars = [0, 300, 600, 900, 3600, 3900].map((offset, i) => ({ time: start + offset, close: 200 + i }));
+        return {
+          ...data,
+          indexSession: {
+            window,
+            cashQuotes,
+            reference: requests.at(-1)?.searchParams.has("afterHours")
+              ? { status: "ready", series: [{ index: "^GSPC", symbol: "ES", name: "S&P 500 선물", bars }] }
+              : null,
+          },
+        };
+      },
+    });
+    await page.goto("/?cat=index&view=compare");
+    const chart = page.getByRole("img", { name: "한국시간 최근 24시간 등락률 비교 차트" });
+    const toggle = page.getByRole("button", { name: "장외 참고" });
+    await expect(chart).toBeVisible();
+    await expect(chart.getByText("12시", { exact: true })).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+
+    await toggle.click();
+    await expect(page).toHaveURL(/afterHours=1/);
+    const line = chart.locator('[data-symbol="ES"] path');
+    await expect(line).toHaveClass(/future-line/);
+    expect((await line.getAttribute("d"))?.match(/M/g)).toHaveLength(2);
+    expect((await line.getAttribute("d"))?.match(/L/g)).toHaveLength(2);
+    await expect(chart.locator('[data-symbol="^GSPC"] path')).not.toHaveClass(/ext-line/);
+
+    await page.reload();
+    await expect(line).toBeVisible();
+    await toggle.click();
+    await expect(line).toHaveCount(0);
+    await expect(chart).toBeVisible();
+  });
+
+  test("선물 피드가 연결되지 않았을 때 현물 비교와 상태를 표시", async ({ page }) => {
+    const from = Date.UTC(2026, 11, 2) / 1000;
+    await mockQuotes(page, {
+      transform: (data) => ({
+        ...data,
+        indexSession: {
+          window: { from, to: from + 86400 },
+          cashQuotes: data.quotes.filter((q) => q.category === "index")
+            .map((q) => ({ ...q, error: undefined, times: [from + 300, from + 600], spark: [100, 101] })),
+          reference: { status: "unconfigured" },
+        },
+      }),
+    });
+    await page.goto("/?cat=index&view=compare&afterHours=1");
+    await expect(page.getByText("선물 시세 미연결", { exact: true })).toBeVisible();
+    await expect(page.getByRole("img", { name: "한국시간 최근 24시간 등락률 비교 차트" })).toBeVisible();
+    await expect(page.locator(".future-line")).toHaveCount(0);
+  });
+});

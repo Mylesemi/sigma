@@ -28,7 +28,11 @@ export async function GET(req: Request) {
   const params = new URL(req.url).searchParams;
   const range = getRange(params.get("range"));
   const win = range.segment ? parseWindow(params) : null;
-  const data = await getQuotes(range, win, parseExtra(params));
+  const now = Math.floor(Date.now() / 1000);
+  const indexDay = range.key === "1d" && params.get("indexDay") === "1"
+    ? { window: { from: now - 86400, to: now }, afterHours: params.get("afterHours") === "1" }
+    : undefined;
+  const data = await getQuotes(range, win, parseExtra(params), indexDay);
   const cacheSec = win ? segmentQuery(win.from, win.to).cacheSec : range.cacheSec;
   return Response.json(data, {
     headers: {

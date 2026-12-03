@@ -1,3 +1,4 @@
+import { getIndexFutures, type IndexSession } from "./indexSessions";
 import { SYMBOLS, isBuiltin, type SymbolDef } from "./symbols";
 import { RANGES, segmentQuery, type RangeDef, type RangeKey } from "./ranges";
 
@@ -27,6 +28,7 @@ export interface QuotesResponse {
 
   updatedAt: string;
   quotes: Quote[];
+  indexSession?: IndexSession;
 }
 
 const CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/";
@@ -35,8 +37,7 @@ const intervalOf = (range: RangeDef, win: QuoteWindow | null) => (win ? segmentQ
 // 분봉·시간봉은 장외(프리·애프터마켓) 시세 포함 — 일봉 이상에는 효과 없음. Yahoo는 미국 개별 주식에만 장외 시세를 줌
 const isIntraday = (interval: string) => /^\d+[mh]$/.test(interval);
 
-function chartQuery(range: RangeDef, win: QuoteWindow | null) {
-  const interval = intervalOf(range, win);
+function chartQuery(range: RangeDef, win: QuoteWindow | null, interval: string) {
   const prePost = isIntraday(interval) ? "&includePrePost=true" : "";
   if (win) return `period1=${win.from}&period2=${win.to}&interval=${interval}${prePost}`;
   if (range.key === "1d") return `range=1d&interval=${interval}${prePost}`;
@@ -93,7 +94,9 @@ export function dropSpikes(idx: number[], closes: (number | null)[]) {
   });
 }
 
-async function fetchQuote(def: SymbolDef, range: RangeDef, win: QuoteWindow | null): Promise<Quote> {
+async function fetchQuote(
+  def: SymbolDef, range: RangeDef, win: QuoteWindow | null, interval = intervalOf(range, win),
+): Promise<Quote> {
   const empty: Quote = {
     ...def,
     price: null,
@@ -108,7 +111,7 @@ async function fetchQuote(def: SymbolDef, range: RangeDef, win: QuoteWindow | nu
   };
 
   try {
-    const url = `${CHART_URL}${encodeURIComponent(def.symbol)}?${chartQuery(range, win)}`;
+    const url = `${CHART_URL}${encodeURIComponent(def.symbol)}?${chartQuery(range, win, interval)}`;
     const res = await fetch(url, {
       headers: { "User-Agent": "Mozilla/5.0 (SIGMA)" },
       signal: AbortSignal.timeout(8000),
@@ -139,7 +142,6 @@ async function fetchQuote(def: SymbolDef, range: RangeDef, win: QuoteWindow | nu
     const lowsRaw: (number | null)[] = ohlc?.low ?? [];
     // 토·일 데이터 제외 (가상자산 등 주말 거래분). 거래소 현지 시각 기준으로 판단해야
     // 미국 금요일 장(한국 시간 토요일 새벽)이 잘리지 않음. 1일 기간과 주봉·월봉(봉 날짜가 주말일 수 있음)은 제외
-    const interval = intervalOf(range, win);
     const skipWeekends = def.category !== "crypto" && !["BTC-USD", "ETH-USD"].includes(def.symbol) && (win != null || range.key !== "1d") && interval !== "1wk" && interval !== "1mo";
     const offset: number = meta.gmtoffset ?? 0;
     const isWeekend = (t: number) => {
@@ -194,10 +196,26 @@ async function fetchQuote(def: SymbolDef, range: RangeDef, win: QuoteWindow | nu
 }
 
 // extra: 사용자가 웹에서 추가한 종목 티커 (검증은 라우트에서)
-export async function getQuotes(range: RangeDef = RANGES[0], win: QuoteWindow | null = null, extra: string[] = []): Promise<QuotesResponse> {
+export async function getQuotes(
+  range: RangeDef = RANGES[0], win: QuoteWindow | null = null, extra: string[] = [],
+  indexDay?: { window: QuoteWindow; afterHours: boolean },
+): Promise<QuotesResponse> {
   const customDefs: SymbolDef[] = extra
     .filter((s) => !isBuiltin(s))
     .map((symbol) => ({ symbol, name: symbol, sub: symbol, category: "stock", digits: 2, custom: true }));
-  const quotes = await Promise.all([...SYMBOLS, ...customDefs].map((def) => fetchQuote(def, range, win)));
-  return { range: range.key, window: win, updatedAt: new Date().toISOString(), quotes };
+  const [quotes, cashQuotes, reference] = await Promise.all([
+    Promise.all([...SYMBOLS, ...customDefs].map((def) => fetchQuote(def, range, win))),
+    indexDay
+      ? Promise.all(SYMBOLS.filter((def) => def.category === "index").map((def) =>
+          fetchQuote(def, range, indexDay.window, range.interval),
+        ))
+      : [],
+    indexDay?.afterHours ? getIndexFutures(indexDay.window) : null,
+  ]);
+  const indexSession = indexDay && {
+    window: indexDay.window,
+    cashQuotes,
+    reference,
+  };
+  return { range: range.key, window: win, updatedAt: new Date().toISOString(), quotes, ...(indexSession && { indexSession }) };
 }

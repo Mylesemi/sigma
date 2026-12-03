@@ -14,6 +14,7 @@ export interface UrlState {
   view: View;
   seg: number | null; // 선택한 하위 구간의 시작 시각 (unix seconds)
   picks: string[];
+  afterHours?: boolean;
 }
 
 export const DEFAULT_STATE: UrlState = { filter: "all", range: "1d", view: "cards", seg: null, picks: DEFAULT_PICKS };
@@ -35,6 +36,7 @@ export function parseUrlState(search: string): UrlState {
     view: p.get("view") === "compare" ? "compare" : "cards",
     seg: Number.isInteger(seg) && seg > 0 ? seg : null,
     picks,
+    ...(p.get("afterHours") === "1" && { afterHours: true }),
   };
 }
 
@@ -46,6 +48,7 @@ export function toSearch(s: UrlState): string {
   if (s.view !== DEFAULT_STATE.view) p.set("view", s.view);
   if (s.seg != null && s.range !== "1d") p.set("seg", String(s.seg));
   if (s.picks.join(",") !== DEFAULT_PICKS.join(",")) p.set("picks", s.picks.join(","));
+  if (s.afterHours) p.set("afterHours", "1");
   const qs = p.toString().replace(/%2C/g, ","); // 쉼표는 그대로 두어 읽기 쉽게
   return qs ? `?${qs}` : "";
 }

@@ -43,7 +43,14 @@ export async function mockSearch(page: Page) {
 // 모든 E2E 테스트 공통: 콘솔 오류·페이지 예외가 하나라도 생기면 실패
 export const test = base.extend<{ noErrors: void }>({
   noErrors: [
-    async ({ page }, use) => {
+    async ({ context, page }, use) => {
+      // 외부 분석 스크립트와 푸터 이미지를 시세 UI 검증에서 제거
+      await context.route("https://www.googletagmanager.com/gtag/js?**", (route) =>
+        route.fulfill({ contentType: "application/javascript", body: "" }),
+      );
+      await context.route("https://mylesemi.github.io/pmj.log/assets/plog-mark.png", (route) =>
+        route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>' }),
+      );
       const errors: string[] = [];
       page.on("pageerror", (e) => errors.push(e.message));
       page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
