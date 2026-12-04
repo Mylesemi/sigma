@@ -3,17 +3,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Quote, QuoteWindow } from "@/lib/quotes";
 import type { IndexFutureSeries } from "@/lib/indexSessions";
+import { fillIndexGaps, INDEX_BAR_SECONDS, type IndexChartPoint } from "@/lib/indexReference";
 import type { RangeKey } from "@/lib/ranges";
 
 const H = 280;
-const INDEX_BAR_SECONDS = 300;
 const PAD = { top: 12, right: 52, bottom: 26, left: 8 };
 
 interface Series {
   q: Pick<Quote, "symbol" | "name">;
-  future?: boolean;
+  reference?: "선물" | "CFD";
   slot: number; // 색상 슬롯: 카테고리 내 심볼 순서로 고정 (숨김·오류와 무관)
-  pts: { t: number; v: number; ext: boolean }[]; // v = 기간 시작 대비 등락률(%), ext = 장외(프리·애프터마켓)
+  pts: IndexChartPoint[];
 }
 
 function fmtPct(v: number) {
@@ -181,9 +181,10 @@ interface Props {
   resetKey: string;
   window?: QuoteWindow;
   futures?: IndexFutureSeries[];
+  cfds?: IndexFutureSeries[];
 }
 
-export default function CompareChart({ quotes, slots, resetKey, window, futures }: Props) {
+export default function CompareChart({ quotes, slots, resetKey, window, futures, cfds }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
@@ -200,36 +201,29 @@ export default function CompareChart({ quotes, slots, resetKey, window, futures 
   // 기간/구간이 바뀌면 이전 호버 시각은 의미가 없음
   useEffect(() => setHoverT(null), [resetKey]);
 
-  const series: Series[] = useMemo(() => {
-    const cash = quotes.map((q, i) => {
-      const slot = slots?.[i] ?? i;
-      const spark = q.spark ?? [];
-      const times = q.times ?? [];
-      const base = window ? spark[times.findIndex((t) => t >= window.from)] : q.prevClose ?? spark[0];
-      const ok = !q.error && !!base && times.length === spark.length;
-      const pts = ok
-        ? spark
-            .map((v, i) => ({ t: times[i], v: (v / base - 1) * 100, ext: q.ext?.[i] === 1 }))
-            .filter((p) => Number.isFinite(p.t) && Number.isFinite(p.v) && (!window || (p.t >= window.from && p.t <= window.to)))
-        : [];
-      return { q, slot, pts };
-    });
-    if (!window || !futures) return cash;
+  const series: Series[] = useMemo(() => quotes.map((q, i) => {
+    const slot = slots?.[i] ?? i;
+    const spark = q.spark ?? [];
+    const times = q.times ?? [];
+    const base = window ? spark[times.findIndex((t) => t >= window.from)] : q.prevClose ?? spark[0];
+    const ok = !q.error && !!base && times.length === spark.length;
+    const cash = ok
+      ? spark
+          .map((v, n) => ({ t: times[n], v: (v / base - 1) * 100, ext: q.ext?.[n] === 1 }))
+          .filter((p) => Number.isFinite(p.t) && Number.isFinite(p.v) && (!window || (p.t >= window.from && p.t <= window.to)))
+      : [];
+    if (!window) return { q, slot, pts: cash };
 
-    const reference = futures.flatMap((future) => {
-      const index = cash.find((s) => s.q.symbol === future.index);
-      const base = future.bars[0]?.close;
-      if (!index || !base) return [];
-      const bucket = (t: number) => Math.floor(t / INDEX_BAR_SECONDS);
-      const cashBuckets = new Set(index.pts.map((p) => bucket(p.t)));
-      // 현물 봉이 없는 시각에만 선물 등락률을 표시하고, 기준값은 선물 자체 첫 봉을 사용
-      const pts = future.bars
-        .filter((bar) => !cashBuckets.has(bucket(bar.time)))
-        .map((bar) => ({ t: bar.time, v: (bar.close / base - 1) * 100, ext: true }));
-      return [{ q: future, slot: index.slot, pts, future: true }];
-    });
-    return [...cash, ...reference];
-  }, [quotes, slots, window, futures]);
+    const inWindow = (bars: IndexFutureSeries["bars"] = []) =>
+      bars.filter(({ time }) => time >= window.from && time <= window.to);
+    const future = futures?.find(({ index }) => index === q.symbol);
+    const withFutures = fillIndexGaps(cash, inWindow(future?.bars));
+    if (withFutures.length > cash.length) return { q, slot, pts: withFutures, reference: "선물" };
+
+    const cfd = cfds?.find(({ index }) => index === q.symbol);
+    const withCfds = fillIndexGaps(cash, inWindow(cfd?.bars));
+    return { q, slot, pts: withCfds, ...(withCfds.length > cash.length && { reference: "CFD" }) };
+  }), [quotes, slots, window, futures, cfds]);
 
   const visible = series.filter((s) => s.pts.length > 1 && !hidden.has(s.q.symbol));
   const all = visible.flatMap((s) => s.pts);
@@ -305,7 +299,9 @@ export default function CompareChart({ quotes, slots, resetKey, window, futures 
             return p && (!window || hoverT - p.t < INDEX_BAR_SECONDS) ? [{ s, v: p.v, ext: p.ext }] : [];
           })
           .sort((a, b) => b.v - a.v);
-  const anyExt = visible.some((s) => !s.future && s.pts.some((p) => p.ext));
+  const anyExt = visible.some((s) => !s.reference && s.pts.some((p) => p.ext));
+  const anyFutures = visible.some((s) => s.reference === "선물");
+  const anyCfds = visible.some((s) => s.reference === "CFD");
   const tipLeft = hoverT == null ? 0 : x(hoverT);
 
   return (
@@ -326,15 +322,25 @@ export default function CompareChart({ quotes, slots, resetKey, window, futures 
                 aria-pressed={!off}
                 onClick={() => toggle(s.q.symbol)}
               >
-                {s.future
-                  ? <span className="key future-key" style={{ color: `var(--s${s.slot + 1})` }} />
-                  : <span className="key" style={{ background: `var(--s${s.slot + 1})` }} />}
+                <span className="key" style={{ background: `var(--s${s.slot + 1})` }} />
                 {s.q.name}
                 <b>{empty ? "데이터 없음" : fmtPct(last)}</b>
               </button>
             </li>
           );
         })}
+        {anyCfds && (
+          <li className="legend-note">
+            <span className="ext-key" aria-hidden />
+            장외 CFD · biquote
+          </li>
+        )}
+        {anyFutures && (
+          <li className="legend-note">
+            <span className="ext-key" aria-hidden />
+            장외 선물
+          </li>
+        )}
         {anyExt && (
           <li className="legend-note">
             <span className="ext-key" aria-hidden />
@@ -390,7 +396,7 @@ export default function CompareChart({ quotes, slots, resetKey, window, futures 
               return (
                 <g key={s.q.symbol} data-symbol={s.q.symbol} stroke={`var(--s${s.slot + 1})`} fill="none" strokeWidth="2" strokeLinejoin="round">
                   {d.regular && <path d={d.regular} />}
-                  {d.ext && <path d={d.ext} className={s.future ? "ext-line future-line" : "ext-line"} />}
+                  {d.ext && <path d={d.ext} className={s.reference ? "ext-line index-reference-line" : "ext-line"} />}
                 </g>
               );
             })}
@@ -427,7 +433,7 @@ export default function CompareChart({ quotes, slots, resetKey, window, futures 
                 <span className="key" style={{ background: `var(--s${s.slot + 1})` }} />
                 <b>{fmtPct(v)}</b>
                 <span>{s.q.name}</span>
-                {ext && !s.future && <em className="ext-tag">장외</em>}
+                {ext && <em className="ext-tag">{s.reference ? `장외 ${s.reference}` : "장외"}</em>}
               </div>
             ))}
           </div>

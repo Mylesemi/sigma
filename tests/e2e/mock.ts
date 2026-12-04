@@ -51,6 +51,9 @@ export const test = base.extend<{ noErrors: void }>({
       await context.route("https://mylesemi.github.io/pmj.log/assets/plog-mark.png", (route) =>
         route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>' }),
       );
+      await context.route("https://biquote.io/api/*/ohlc?**", (route) =>
+        route.fulfill({ json: { bars: [] } }),
+      );
       const errors: string[] = [];
       page.on("pageerror", (e) => errors.push(e.message));
       page.on("console", (m) => m.type() === "error" && errors.push(m.text()));

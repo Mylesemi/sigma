@@ -198,7 +198,7 @@ async function fetchQuote(
 // extra: 사용자가 웹에서 추가한 종목 티커 (검증은 라우트에서)
 export async function getQuotes(
   range: RangeDef = RANGES[0], win: QuoteWindow | null = null, extra: string[] = [],
-  indexDay?: { window: QuoteWindow; afterHours: boolean },
+  indexDay?: QuoteWindow,
 ): Promise<QuotesResponse> {
   const customDefs: SymbolDef[] = extra
     .filter((s) => !isBuiltin(s))
@@ -207,13 +207,13 @@ export async function getQuotes(
     Promise.all([...SYMBOLS, ...customDefs].map((def) => fetchQuote(def, range, win))),
     indexDay
       ? Promise.all(SYMBOLS.filter((def) => def.category === "index").map((def) =>
-          fetchQuote(def, range, indexDay.window, range.interval),
+          fetchQuote(def, range, indexDay, range.interval),
         ))
       : [],
-    indexDay?.afterHours ? getIndexFutures(indexDay.window) : null,
+    indexDay ? getIndexFutures(indexDay) : null,
   ]);
   const indexSession = indexDay && {
-    window: indexDay.window,
+    window: indexDay,
     cashQuotes,
     reference,
   };

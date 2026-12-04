@@ -6,7 +6,8 @@ import type { Quote, QuotesResponse } from "@/lib/quotes";
 import { RANGES, buildSegments, getRange, type RangeKey, type Segment } from "@/lib/ranges";
 import { CATEGORIES, SYMBOLS, isBuiltin } from "@/lib/symbols";
 import { DEFAULT_STATE, MAX_PICKS, parseUrlState, toSearch, type Filter, type View } from "@/lib/urlState";
-import AfterHoursReference from "./AfterHoursReference";
+import { getIndexCfds } from "@/lib/indexReference";
+import type { IndexFutureSeries } from "@/lib/indexSessions";
 import CompareChart from "./CompareChart";
 import CryptoPage from "@/app/crypto/page";
 import ErrorBoundary from "./ErrorBoundary";
@@ -49,7 +50,7 @@ export default function Dashboard() {
   const [filter, setFilter] = useState<Filter>(DEFAULT_STATE.filter);
   const [range, setRange] = useState<RangeKey>(DEFAULT_STATE.range);
   const [view, setView] = useState<View>(DEFAULT_STATE.view);
-  const [afterHours, setAfterHours] = useState(false);
+  const [cfds, setCfds] = useState<IndexFutureSeries[]>([]);
   const [picks, setPicks] = useState<Pick[]>(toPicks(DEFAULT_STATE.picks));
   const [customStocks, setCustomStocks] = useState<CustomStock[]>([]); // 웹에서 추가한 종목 (브라우저에 저장)
   // 하위 구간 목록은 어느 기간의 것인지와 함께 보관 (다른 기간 목록이 잠깐이라도 보이지 않게)
@@ -57,8 +58,7 @@ export default function Dashboard() {
   const segments = segInfo.range === range ? segInfo.list : [];
   const [seg, setSeg] = useState<Segment | null>(null); // 확대해서 보는 하위 구간 (null = 기간 전체)
   const indexDay = range === "1d" && view === "compare" && (filter === "index" || filter === "all");
-  const showFutures = indexDay && afterHours;
-  const wantKey = `${viewKey(range, seg?.from)}:${indexDay}:${showFutures}`;
+  const wantKey = `${viewKey(range, seg?.from)}:${indexDay}`;
   const wantRef = useRef(wantKey);
   wantRef.current = wantKey;
   const segInfoRef = useRef(segInfo);
@@ -74,7 +74,6 @@ export default function Dashboard() {
       setFilter(s.filter);
       setRange(s.range);
       setView(s.view);
-      setAfterHours(s.afterHours ?? false);
       setPicks(toPicks(s.picks));
       setSeg(segmentFrom(s.range, s.seg));
       if (initial) {
@@ -92,14 +91,14 @@ export default function Dashboard() {
   // 상태 → URL (사용자가 바꿀 때마다 기록해 뒤로 가기로 되돌릴 수 있게)
   useEffect(() => {
     if (!ready) return;
-    const search = toSearch({ filter, range, view, afterHours, seg: seg?.from ?? null, picks: picks.map((p) => p.symbol) });
+    const search = toSearch({ filter, range, view, seg: seg?.from ?? null, picks: picks.map((p) => p.symbol) });
     const replace = fromUrl.current;
     fromUrl.current = false;
     if (search === window.location.search) return;
     const url = `${window.location.pathname}${search}`;
     if (replace) window.history.replaceState(null, "", url);
     else window.history.pushState(null, "", url);
-  }, [ready, filter, range, view, afterHours, seg, picks]);
+  }, [ready, filter, range, view, seg, picks]);
 
   const changeRange = (key: RangeKey) => {
     if (key === range) return;
@@ -142,7 +141,6 @@ export default function Dashboard() {
       }
       if (extra) qs.set("extra", extra);
       if (indexDay) qs.set("indexDay", "1");
-      if (showFutures) qs.set("afterHours", "1");
       // CDN은 캐시하되 브라우저는 매번 새로 요청 (stale-while-revalidate로 오래된 시세가 보이지 않도록)
       const res = await fetch(`/api/quotes?${qs}`, { cache: "no-store" });
       if (!res.ok) throw new Error(String(res.status));
@@ -166,7 +164,7 @@ export default function Dashboard() {
     } finally {
       if (wantKey === wantRef.current) setLoading(false);
     }
-  }, [range, seg, extra, indexDay, showFutures, wantKey]);
+  }, [range, seg, extra, indexDay, wantKey]);
 
   useEffect(() => {
     if (!ready) return;
@@ -187,11 +185,33 @@ export default function Dashboard() {
   // 기간 전환 중에는 이전 데이터를 흐리게 유지 (화면이 깜빡이지 않도록)
   const stale = data != null && viewKey(data.range, data.window?.from) !== viewKey(range, seg?.from);
   const indexSession = indexDay ? data?.indexSession : undefined;
-  const reference = showFutures ? indexSession?.reference : null;
-  const showReferencePanel = showFutures && (
-    reference?.status === "unconfigured" || reference?.status === "unavailable" ||
-    (reference?.status !== "ready" && (error || (!indexSession && !!data && !loading)))
-  );
+  const futures = indexSession?.reference?.status === "ready" ? indexSession.reference.series : undefined;
+  useEffect(() => {
+    if (!ready || !indexDay) return;
+    const controller = new AbortController();
+    let fetching = false;
+    const update = async () => {
+      if (fetching || document.visibilityState !== "visible") return;
+      fetching = true;
+      const incoming = await getIndexCfds(controller.signal);
+      if (!controller.signal.aborted && incoming.length) {
+        setCfds((previous) => {
+          const bySymbol = new Map(previous.map((q) => [q.symbol, q]));
+          for (const quote of incoming) bySymbol.set(quote.symbol, quote);
+          return [...bySymbol.values()];
+        });
+      }
+      fetching = false;
+    };
+    void update();
+    const interval = setInterval(update, 60_000);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      controller.abort();
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, [ready, indexDay]);
   const shownRange = getRange(data?.range ?? range);
   const shownSeg = data?.window ? (segments.find((s) => s.from === data.window!.from) ?? seg) : undefined;
   const baseLabel = data?.window
@@ -314,18 +334,6 @@ export default function Dashboard() {
                 onRemove={removePick}
               />
             )}
-            {c.key === "index" && indexDay && (
-              <>
-                <div className="index-session-controls">
-                  <button type="button" aria-pressed={afterHours} onClick={() => setAfterHours((enabled) => !enabled)}>
-                    장외 참고
-                  </button>
-                  {indexSession && <span>각 상품의 기간 내 첫 시세 대비</span>}
-                  {showFutures && !reference && !showReferencePanel && <span role="status">장외 시세 불러오는 중…</span>}
-                </div>
-                {showReferencePanel && <AfterHoursReference />}
-              </>
-            )}
             {c.key === "stock" && <StockSearch stocks={customStocks} onAdd={addCustom} onRemove={removeCustom} />}
             {c.key === "custom" && picks.length === 0 ? (
               <div className="compare compare-empty">비교할 자산을 추가하세요.</div>
@@ -339,7 +347,8 @@ export default function Dashboard() {
                     slots={c.slots}
                     resetKey={wantKey}
                     window={c.key === "index" ? indexSession?.window : undefined}
-                    futures={c.key === "index" && reference?.status === "ready" ? reference.series : undefined}
+                    futures={c.key === "index" ? futures : undefined}
+                    cfds={c.key === "index" ? cfds : undefined}
                   />
                 </ErrorBoundary>
               ) : (
