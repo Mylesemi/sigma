@@ -6,6 +6,7 @@ import type { Quote, QuotesResponse } from "@/lib/quotes";
 import { RANGES, buildSegments, getRange, type RangeKey, type Segment } from "@/lib/ranges";
 import { CATEGORIES, SYMBOLS, isBuiltin } from "@/lib/symbols";
 import { DEFAULT_STATE, MAX_PICKS, parseUrlState, toSearch, type Filter, type View } from "@/lib/urlState";
+import AfterHoursReference from "./AfterHoursReference";
 import CompareChart from "./CompareChart";
 import CryptoPage from "@/app/crypto/page";
 import ErrorBoundary from "./ErrorBoundary";
@@ -187,6 +188,10 @@ export default function Dashboard() {
   const stale = data != null && viewKey(data.range, data.window?.from) !== viewKey(range, seg?.from);
   const indexSession = indexDay ? data?.indexSession : undefined;
   const reference = showFutures ? indexSession?.reference : null;
+  const showReferencePanel = showFutures && (
+    reference?.status === "unconfigured" || reference?.status === "unavailable" ||
+    (reference?.status !== "ready" && (error || (!indexSession && !!data && !loading)))
+  );
   const shownRange = getRange(data?.range ?? range);
   const shownSeg = data?.window ? (segments.find((s) => s.from === data.window!.from) ?? seg) : undefined;
   const baseLabel = data?.window
@@ -310,19 +315,16 @@ export default function Dashboard() {
               />
             )}
             {c.key === "index" && indexDay && (
-              <div className="index-session-controls">
-                <button type="button" aria-pressed={afterHours} onClick={() => setAfterHours((enabled) => !enabled)}>
-                  장외 참고
-                </button>
-                {indexSession && <span>각 상품의 기간 내 첫 시세 대비</span>}
-                {showFutures && reference?.status !== "ready" && (
-                  <span role="status">
-                    {reference?.status === "unconfigured" ? "선물 시세 미연결"
-                      : reference?.status === "unavailable" || error ? "선물 시세를 불러올 수 없습니다"
-                        : loading || !data ? "선물 시세 불러오는 중…" : "선물 시세 응답 없음"}
-                  </span>
-                )}
-              </div>
+              <>
+                <div className="index-session-controls">
+                  <button type="button" aria-pressed={afterHours} onClick={() => setAfterHours((enabled) => !enabled)}>
+                    장외 참고
+                  </button>
+                  {indexSession && <span>각 상품의 기간 내 첫 시세 대비</span>}
+                  {showFutures && !reference && !showReferencePanel && <span role="status">장외 시세 불러오는 중…</span>}
+                </div>
+                {showReferencePanel && <AfterHoursReference />}
+              </>
             )}
             {c.key === "stock" && <StockSearch stocks={customStocks} onAdd={addCustom} onRemove={removeCustom} />}
             {c.key === "custom" && picks.length === 0 ? (

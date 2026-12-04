@@ -196,6 +196,7 @@ test.describe("주가지수 최근 24시간 비교", () => {
     await expect(page).toHaveURL(/afterHours=1/);
     const line = chart.locator('[data-symbol="ES"] path');
     await expect(line).toHaveClass(/future-line/);
+    await expect(page.getByRole("region", { name: "장외 참고 시세" })).toHaveCount(0);
     expect((await line.getAttribute("d"))?.match(/M/g)).toHaveLength(2);
     expect((await line.getAttribute("d"))?.match(/L/g)).toHaveLength(2);
     await expect(chart.locator('[data-symbol="^GSPC"] path')).not.toHaveClass(/ext-line/);
@@ -207,7 +208,19 @@ test.describe("주가지수 최근 24시간 비교", () => {
     await expect(chart).toBeVisible();
   });
 
-  test("선물 피드가 연결되지 않았을 때 현물 비교와 상태를 표시", async ({ page }) => {
+  test("장외 참고를 누르면 공개 위젯과 선물 링크를 표시", async ({ page }) => {
+    await page.route("https://s3.tradingview.com/external-embedding/embed-widget-symbol-overview.js", (route) =>
+      route.fulfill({
+        contentType: "application/javascript",
+        body: `
+          const script = document.currentScript;
+          const widget = document.createElement("iframe");
+          const settings = JSON.parse(script.text);
+          widget.srcdoc = settings.symbols.map(([, symbol]) => "<p>" + symbol + "</p>").join("");
+          script.parentElement.querySelector(".tradingview-widget-container__widget").append(widget);
+        `,
+      }),
+    );
     const from = Date.UTC(2026, 11, 2) / 1000;
     await mockQuotes(page, {
       transform: (data) => ({
@@ -220,9 +233,21 @@ test.describe("주가지수 최근 24시간 비교", () => {
         },
       }),
     });
-    await page.goto("/?cat=index&view=compare&afterHours=1");
-    await expect(page.getByText("선물 시세 미연결", { exact: true })).toBeVisible();
+    await page.goto("/?cat=index&view=compare");
+    const panel = page.getByRole("region", { name: "장외 참고 시세" });
+    const toggle = page.getByRole("button", { name: "장외 참고" });
+    await expect(panel).toHaveCount(0);
+    await toggle.click();
+    await expect(panel.getByText("OANDA 지수 CFD")).toBeVisible();
+    await expect(panel.getByRole("link", { name: "S&P 500 선물" })).toHaveAttribute("href", /CME_MINI-ES1/);
+    await expect(panel.getByRole("link", { name: "다우존스 선물" })).toHaveAttribute("href", /CBOT_MINI-YM1/);
+    await expect(panel.getByRole("link", { name: "닛케이 225 선물" })).toHaveAttribute("href", /CME-NIY1/);
+    const widget = panel.frameLocator("iframe");
+    for (const symbol of ["SPX500USD", "US30USD", "JP225USD"]) {
+      await expect(widget.getByText(`OANDA:${symbol}|1D`, { exact: true })).toBeVisible();
+    }
     await expect(page.getByRole("img", { name: "한국시간 최근 24시간 등락률 비교 차트" })).toBeVisible();
-    await expect(page.locator(".future-line")).toHaveCount(0);
+    await toggle.click();
+    await expect(panel).toHaveCount(0);
   });
 });

@@ -469,3 +469,30 @@ section h2 { font-size: 16px; margin: 24px 0 12px; color: var(--muted); font-wei
   border-radius: 0;
   border-top: 2px dashed currentColor;
 }
+
+.after-hours-reference {
+  margin: 0 0 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.after-hours-heading,
+.after-hours-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.after-hours-heading { margin-bottom: 8px; }
+.after-hours-heading strong { color: var(--text); }
+.after-hours-widget { height: 330px; }
+.after-hours-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  color: var(--accent);
+}
+.after-hours-reference p { margin: 8px 0; font-size: 14px; }

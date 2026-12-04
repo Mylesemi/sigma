@@ -46,4 +46,4 @@ npm run test:unit  # 단위 테스트만
 
 한국시간 최근 24시간을 표시합니다. `장외 참고`를 켜면 S&P 500(ES), 다우존스(YM), 닛케이 225(NIY) 선물의 실제 5분봉을 해당 현물 봉이 없는 시간에 점선으로 표시합니다. 비교 기준은 각 상품의 기간 내 첫 시세입니다.
 
-공개 웹 차트에 사용할 수 있는 선물 분봉 공급원의 서버 주소를 `SIGMA_INDEX_FUTURES_URL`에 설정합니다. Bearer 인증이 필요하면 서버 환경 변수 `SIGMA_INDEX_FUTURES_TOKEN`을 함께 설정합니다. 서버는 공급원에 `from`과 `to`(Unix 초), `interval=5m`, `symbols=ES,YM,NIY`를 쿼리로 전달합니다. 응답 형식은 `{"series":{"ES":[{"time":1796169600,"close":6800.25}],"YM":[],"NIY":[]}}`입니다. `time`은 각 봉 시작 시각의 Unix 초입니다. 미설정 시 차트에 연결 상태를 표시합니다.
+공개 웹 차트에 사용할 수 있는 선물 분봉 공급원의 서버 주소를 `SIGMA_INDEX_FUTURES_URL`에 설정합니다. Bearer 인증이 필요하면 서버 환경 변수 `SIGMA_INDEX_FUTURES_TOKEN`을 함께 설정합니다. 서버는 공급원에 `from`과 `to`(Unix 초), `interval=5m`, `symbols=ES,YM,NIY`를 쿼리로 전달합니다. 응답 형식은 `{"series":{"ES":[{"time":1796169600,"close":6800.25}],"YM":[],"NIY":[]}}`입니다. `time`은 각 봉 시작 시각의 Unix 초입니다. 선물 분봉을 가져올 수 없는 경우 장외 참고에 TradingView의 OANDA 지수 CFD 위젯과 거래소 선물 시세 링크를 표시합니다.
