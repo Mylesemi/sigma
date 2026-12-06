@@ -1,4 +1,4 @@
-export type RangeKey = "1d" | "1w" | "1mo" | "1y" | "3y" | "10y";
+export type RangeKey = "1d" | "1w" | "1y" | "3y" | "10y";
 
 export interface RangeDef {
   key: RangeKey;
@@ -12,7 +12,6 @@ export interface RangeDef {
 export const RANGES: RangeDef[] = [
   { key: "1d", label: "1일", days: 1, interval: "5m", cacheSec: 30 },
   { key: "1w", label: "1주", days: 7, interval: "30m", cacheSec: 60, segment: "day" },
-  { key: "1mo", label: "1개월", days: 30, interval: "1d", cacheSec: 600, segment: "week" },
   { key: "1y", label: "1년", days: 365, interval: "1d", cacheSec: 600, segment: "week" },
   { key: "3y", label: "3년", days: 365 * 3, interval: "1wk", cacheSec: 3600, segment: "week" },
   { key: "10y", label: "10년", days: 365 * 10, interval: "1mo", cacheSec: 3600, segment: "year" },
