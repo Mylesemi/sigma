@@ -388,7 +388,7 @@ section h2 { font-size: 16px; margin: 24px 0 12px; color: var(--muted); font-wei
 @media (max-width: 600px) {
   .topbar, .ticker { padding-left: 16px; padding-right: 16px; }
   .toolbar { flex-direction: column; align-items: stretch; padding: 16px 16px 0; gap: 10px; }
-  .controls { margin-left: 0; justify-content: space-between; }
+  .controls { margin-left: 0; flex-wrap: wrap; justify-content: space-between; }
   .segments { padding: 10px 16px 0; }
   .seg button { padding: 4px 10px; }
   main { padding: 4px 16px 16px; }

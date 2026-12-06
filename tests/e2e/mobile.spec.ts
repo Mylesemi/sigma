@@ -2,11 +2,11 @@ import { expect, mockQuotes, test } from "./mock";
 
 test("모바일: 가로 넘침 없이 보기·기간 버튼이 화면 안에 보임", async ({ page }) => {
   await mockQuotes(page);
-  await page.goto("/?range=1w");
+  await page.goto("/?range=1mo");
   await expect(page.locator(".card:not(.skeleton)").first()).toBeVisible();
   const width = page.viewportSize()!.width;
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-  for (const name of ["비교", "10년"]) {
+  for (const name of ["비교", "1개월", "1년", "10년"]) {
     const box = (await page.getByRole("button", { name, exact: true }).boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(width);
   }

@@ -60,6 +60,22 @@ test("기간을 빠르게 바꿔도 마지막에 고른 기간의 데이터가 �
   await expect(page.locator("main")).not.toHaveClass(/stale/);
 });
 
+test("주가지수 비교: 1개월과 1년 기간을 전환", async ({ page }) => {
+  const requests = await mockQuotes(page);
+  await page.goto("/?cat=index&view=compare");
+  const ranges = seg(page, "기간");
+
+  for (const [label, key] of [["1개월", "1mo"], ["1년", "1y"]]) {
+    await ranges.getByRole("button", { name: label, exact: true }).click();
+    await expect(page).toHaveURL(`/?cat=index&range=${key}&view=compare`);
+    await expect(heading(page)).toHaveText(`${label} 전 대비`);
+    await expect(page.locator("main")).toHaveAttribute("aria-busy", "false");
+    await expect(page.locator(".compare svg")).toBeVisible();
+    await expect(page.getByRole("group", { name: "주별 구간 선택" })).toBeVisible();
+    expect(requests.some((u) => u.searchParams.get("range") === key)).toBe(true);
+  }
+});
+
 test("URL 상태: 조작이 주소에 남고, 새로고침·뒤로 가기로 복원", async ({ page }) => {
   await mockQuotes(page);
   await page.goto("/");
