@@ -502,6 +502,12 @@
   "source": "World Bank Open Data",
   "sourceUrl": "https://data.worldbank.org/indicator/CM.MKT.LCAP.CD",
   "units": "USD trillions",
-  "updatedAt": "2026-11-30T14:02:26.719962+00:00",
-  "warnings": []
+  "updatedAt": "2026-12-14T19:43:53.996156+00:00",
+  "warnings": [
+    "CN: previous data retained (TimeoutError)",
+    "JP: previous data retained (TimeoutError)",
+    "DE: previous data retained (TimeoutError)",
+    "GB: previous data retained (TimeoutError)",
+    "FR: previous data retained (TimeoutError)"
+  ]
 }
